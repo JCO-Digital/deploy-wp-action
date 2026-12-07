@@ -97,6 +97,26 @@ production-only `SSH_GITHUB_KEY` can be kept in a `production` environment limit
       paths: wp-content/themes/site/
 ```
 
+## Post-deploy command
+
+`server-deploy.yml` takes an optional `post_deploy_command`, run over SSH on the server after all paths are deployed.
+It runs in `base_path`, so wp-cli finds the site without `--path`. If the command fails, the deploy job fails, but the
+files are already in place.
+
+The main use is purging a page cache. Cached pages keep linking to the asset URLs (and `?ver=` values) of the previous
+deploy until they expire, and to a 404 if an asset was moved or removed. On SpinupWP servers:
+
+```yml
+  deploy:
+    needs: [build]
+    uses: jco-digital/deploy-wp-action/.github/workflows/server-deploy.yml@v4
+    with:
+      server_url: site@example.com
+      base_path: files
+      paths: wp-content/themes/site/
+      post_deploy_command: wp spinupwp cache purge-site
+```
+
 ## Pinning
 
 The actions used in these workflows are pinned to commits, and Dependabot proposes updates. Callers can pin this
