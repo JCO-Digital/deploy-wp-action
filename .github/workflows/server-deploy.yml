@@ -33,6 +33,10 @@ on:
         description: "GitHub environment for the deploy job, e.g. production. Empty for none."
         default: ""
         type: string
+      post_deploy_command:
+        description: "Command to run on the server in base_path after the files are deployed, e.g. wp spinupwp cache purge-site. Empty for none."
+        default: ""
+        type: string
 
     secrets:
       SSH_GITHUB_KEY:
@@ -190,14 +194,43 @@ jobs:
       # We deploy the files defined in the paths
       - name: Deploy files
         run: |
+          # The exclude input is a list like {'a','b'} (or a,b). Bash never brace-expands the value of a variable, so
+          # passing it as --exclude=$EXCLUDE gave rsync a single pattern that matched nothing. Build one --exclude per item.
+          excludes=()
+          list="${EXCLUDE#\{}"
+          list="${list%\}}"
+          IFS=',' read -r -a items <<< "$list"
+          for item in "${items[@]}"; do
+            item="${item//[\'\"]/}"
+            item="${item#"${item%%[![:space:]]*}"}"
+            item="${item%"${item##*[![:space:]]}"}"
+            if [[ -n "$item" ]]; then
+              excludes+=("--exclude=$item")
+            fi
+          done
+          echo "Excluding: ${excludes[*]}"
+
           for path in $DEPLOY_PATHS; do
             IFS=':' read -r -a path <<< "$path";
             echo "Deploying ${path[0]} to ${path[1]}";
-            rsync -rlci -e "ssh -p ${{ env.SSH_PORT }}" --verbose --delete --exclude=${{ env.EXCLUDE }} ${path[0]} ${{ env.SERVER_URL }}${path[1]};
+            rsync -rlci -e "ssh -p $SSH_PORT" --verbose --delete "${excludes[@]}" "${path[0]}" "${SERVER_URL}${path[1]}";
           done;
         env:
           DEPLOY_PATHS: ${{ env.DEPLOY_PATHS }}
           SSH_PORT: ${{ inputs.ssh_port }}
+
+      # Runs after the files are in place, e.g. to purge a page cache that still holds pages linking to old assets.
+      # The command runs in base_path, so wp-cli finds the site without --path.
+      - name: Run post-deploy command
+        if: ${{ inputs.post_deploy_command != '' }}
+        run: |
+          echo "Running post-deploy command: $POST_DEPLOY_COMMAND"
+          ssh -p "$SSH_PORT" "$SERVER" "cd $(printf '%q' "$BASE_PATH") && $POST_DEPLOY_COMMAND"
+        env:
+          SERVER: ${{ inputs.server_url }}
+          BASE_PATH: ${{ inputs.base_path }}
+          SSH_PORT: ${{ inputs.ssh_port }}
+          POST_DEPLOY_COMMAND: ${{ inputs.post_deploy_command }}
 
       - uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
         name: Slack notification (success)
