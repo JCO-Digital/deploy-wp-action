@@ -194,10 +194,26 @@ jobs:
       # We deploy the files defined in the paths
       - name: Deploy files
         run: |
+          # The exclude input is a list like {'a','b'} (or a,b). Bash never brace-expands the value of a variable, so
+          # passing it as --exclude=$EXCLUDE gave rsync a single pattern that matched nothing. Build one --exclude per item.
+          excludes=()
+          list="${EXCLUDE#\{}"
+          list="${list%\}}"
+          IFS=',' read -r -a items <<< "$list"
+          for item in "${items[@]}"; do
+            item="${item//[\'\"]/}"
+            item="${item#"${item%%[![:space:]]*}"}"
+            item="${item%"${item##*[![:space:]]}"}"
+            if [[ -n "$item" ]]; then
+              excludes+=("--exclude=$item")
+            fi
+          done
+          echo "Excluding: ${excludes[*]}"
+
           for path in $DEPLOY_PATHS; do
             IFS=':' read -r -a path <<< "$path";
             echo "Deploying ${path[0]} to ${path[1]}";
-            rsync -rlci -e "ssh -p ${{ env.SSH_PORT }}" --verbose --delete --exclude=${{ env.EXCLUDE }} ${path[0]} ${{ env.SERVER_URL }}${path[1]};
+            rsync -rlci -e "ssh -p $SSH_PORT" --verbose --delete "${excludes[@]}" "${path[0]}" "${SERVER_URL}${path[1]}";
           done;
         env:
           DEPLOY_PATHS: ${{ env.DEPLOY_PATHS }}
